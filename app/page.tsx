@@ -58,7 +58,7 @@ export default function Home() {
               <p style={styles.guideMainTitle}>Setup Guide</p>
               <p style={styles.guideDesc}>
                 You only need to complete this setup <strong>once</strong>.
-                After that, email, password, and OTP will be filled automatically every time you access the EOIR portal.
+                After that, email and password are filled automatically and the passkey is approved in 1Password every time you access the EOIR portal.
               </p>
 
               {/* Step 1 */}
@@ -154,8 +154,16 @@ export default function Home() {
                 </div>
                 <div style={styles.stepBody}>
                   <p style={styles.stepText}>
-                    Now when you click the button below, email, password, and OTP will be <strong>filled automatically</strong>.
-                    The entire login process is fully automated.
+                    Follow this order <strong>every time</strong> you log in:
+                  </p>
+                  <ol style={styles.orderList}>
+                    <li>Turn on the <strong>VPN</strong>.</li>
+                    <li><strong>Unlock 1Password</strong> in Chrome.</li>
+                    <li>Click <strong>&quot;Go to EOIR Portal&quot;</strong> below. Email and password are filled automatically.</li>
+                    <li>When 1Password asks, approve the <strong>passkey</strong>.</li>
+                  </ol>
+                  <p style={styles.stepNote}>
+                    If Chrome asks you to turn on Bluetooth or use a phone, 1Password is locked. Cancel, unlock 1Password and refresh the page.
                   </p>
                 </div>
               </div>
@@ -172,7 +180,7 @@ export default function Home() {
             </a>
 
             <p style={styles.otpNote}>
-              Email, password, and OTP are all filled automatically. No manual entry needed.
+              Unlock 1Password before you click. No OTP code is needed anymore.
             </p>
           </div>
         ) : (
@@ -265,6 +273,10 @@ const styles: Record<string, React.CSSProperties> = {
   stepNote: {
     fontSize: '11px', color: '#94a3b8', lineHeight: 1.5,
     margin: '10px 0 0 0', fontStyle: 'italic' as const,
+  },
+  orderList: {
+    fontSize: '13px', color: '#475569', lineHeight: 1.6,
+    margin: '0 0 8px 0', paddingLeft: '18px',
   },
   stepBtn: {
     display: 'block', padding: '10px 14px', marginBottom: '10px',

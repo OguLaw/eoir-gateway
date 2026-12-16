@@ -1,17 +1,13 @@
 // ==UserScript==
 // @name         EOIR Auto-Login
 // @namespace    eoir-gateway
-// @version      2.7
-// @description  EOIR portal auto-login (email + password + OTP). v2.7: cift slash fix (/api/code).
+// @version      3.1
+// @description  EOIR portal auto-login (email + password + passkey). v3.1: OTP yerine 1Password passkey secilir, ngrok kaldirildi.
 // @match        https://doj-login-ext.okta-gov.com/*
 // @match        https://portal.eoir.justice.gov/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_cookie
 // @connect      eoir-gateway.vercel.app
-// @connect      *.ngrok-free.app
-// @connect      ngrok-free.app
-// @connect      *.ngrok-free.dev
-// @connect      ngrok-free.dev
 // @downloadURL  https://eoir-gateway.vercel.app/eoir-autofill.user.js
 // @updateURL    https://eoir-gateway.vercel.app/eoir-autofill.user.js
 // @run-at       document-start
@@ -21,13 +17,11 @@
   'use strict'
 
   // ============================================================
-  // CONFIG - ngrok URL'i degisirse SADECE BURAYI guncelle
+  // CONFIG
   // ============================================================
   var GATEWAY_URL = 'https://eoir-gateway.vercel.app'
-  var NGROK_BASE = 'https://stimulant-degrading-boogieman.ngrok-free.dev'   // <-- ngrok URL'i (sadece baz, /api/code endpoint'i otomatik eklenecek)
-  var OTP_URL = NGROK_BASE + '/api/code'                         // yeni sade endpoint
 
-  console.log('EOIR Auto-Login v2.7: Gateway =', GATEWAY_URL, ', OTP =', OTP_URL)
+  console.log('EOIR Auto-Login v3.1: Gateway =', GATEWAY_URL)
 
   // --- EOIR portal: clear cookies only ---
   if (window.location.hostname !== 'doj-login-ext.okta-gov.com') {
@@ -46,60 +40,6 @@
 
   function humanDelay(min, max) {
     return Math.floor(Math.random() * (max - min + 1)) + min
-  }
-
-  // ============================================================
-  // OTP CODE FETCH - yeni /api/code endpoint
-  // Cevap formati: {"code": "717641"} veya {"code": null, "error": "..."}
-  // ============================================================
-  function fetchOtpCode(attempt, maxAttempts, callback) {
-    attempt = attempt || 1
-    maxAttempts = maxAttempts || 3
-    console.log('EOIR Auto-Login: OTP kodu aliniyor (deneme ' + attempt + '/' + maxAttempts + ')')
-
-    GM_xmlhttpRequest({
-      method: 'GET',
-      url: OTP_URL,
-      headers: {
-        'ngrok-skip-browser-warning': 'true',
-      },
-      onload: function (res) {
-        var code = ''
-        try {
-          var json = JSON.parse(res.responseText || '{}')
-          code = (json.code || '').toString().trim()
-        } catch (e) {
-          console.log('EOIR Auto-Login: JSON parse hatasi, raw:', res.responseText)
-          code = ''
-        }
-
-        if (code && /^\d{6}$/.test(code)) {
-          console.log('EOIR Auto-Login: OTP kodu alindi (6 hane dogrulandi)')
-          callback(null, code)
-        } else if (attempt < maxAttempts) {
-          console.log('EOIR Auto-Login: Bos/gecersiz OTP, 3sn sonra tekrar...')
-          setTimeout(function () { fetchOtpCode(attempt + 1, maxAttempts, callback) }, 3000)
-        } else {
-          callback('OTP alinamadi - sunucu cevap vermedi veya kod gecersiz')
-        }
-      },
-      onerror: function (e) {
-        console.log('EOIR Auto-Login: OTP baglanti hatasi:', e)
-        if (attempt < maxAttempts) {
-          setTimeout(function () { fetchOtpCode(attempt + 1, maxAttempts, callback) }, 3000)
-        } else {
-          callback('OTP baglanti hatasi (ngrok offline olabilir)')
-        }
-      },
-      ontimeout: function () {
-        if (attempt < maxAttempts) {
-          setTimeout(function () { fetchOtpCode(attempt + 1, maxAttempts, callback) }, 3000)
-        } else {
-          callback('OTP timeout')
-        }
-      },
-      timeout: 15000,
-    })
   }
 
   // ============================================================
@@ -183,34 +123,79 @@
   }
 
   // ============================================================
-  // OTP HANDLING
+  // PASSKEY HANDLING
+  // OTP yerine "Security Key or Biometric Authenticator" secilir.
+  // Onayi kullanici 1Password penceresinden verir, script kod girmez.
   // ============================================================
-  function handleOtp() {
-    var otpSelectors = [
-      'input[name="credentials.totp"]',
-      'input[name="answer"]',
-      'input[data-se="input-credentials.totp"]',
-    ]
+  function findByText(selector, pattern) {
+    var els = document.querySelectorAll(selector)
+    for (var i = 0; i < els.length; i++) {
+      var text = (els[i].textContent || '') + ' ' + (els[i].getAttribute('aria-label') || '')
+      if (pattern.test(text)) return els[i]
+    }
+    return null
+  }
 
-    waitFor(otpSelectors, 30000).then(function (otpInput) {
-      console.log('EOIR Auto-Login: OTP alani bulundu -', otpInput.name || otpInput.id)
-      fetchOtpCode(1, 3, function (err, code) {
-        if (err) {
-          console.log('EOIR Auto-Login: OTP hatasi -', err)
+  // Okta passkey'i istedi, 1Password penceresi acilmis olmali
+  function isPasskeyChallenge() {
+    return !!(document.querySelector('.oie-verify-webauthn') ||
+      findByText('h1, h2, h3', /verify with security key or biometric/i))
+  }
+
+  // Yontem listesindeki passkey satirinin Select butonu
+  function findPasskeyOption() {
+    var btn = document.querySelector(
+      '[data-se="webauthn"] a, [data-se="webauthn"] button, [data-se="webauthn"] [role="button"]'
+    )
+    if (btn) return btn
+    var row = findByText('.authenticator-row, [data-se="authenticator-button"]', /security key or biometric/i)
+    if (row) return row.querySelector('a, button, [role="button"]') || row
+    return null
+  }
+
+  // Okta dogrudan Okta Verify ekranina giderse yontem listesine donmek icin
+  function findSwitchLink() {
+    return document.querySelector('[data-se="switchAuthenticator"], a.js-switchAuthenticator') ||
+      findByText('a', /verify with something else/i)
+  }
+
+  function handlePasskey() {
+    var deadline = Date.now() + 30000
+    var switched = false
+
+    function tick() {
+      // Sifre ekrani hala aciksa bekle, oradaki linklere dokunma
+      if (!document.querySelector('input[type="password"]')) {
+        if (isPasskeyChallenge()) {
+          console.log('EOIR Auto-Login: Passkey ekrani acik - 1Password penceresinden onayla.')
           return
         }
-        setTimeout(function () {
-          fillInput(otpInput, code)
-          console.log('EOIR Auto-Login: OTP dolduruldu')
+
+        var option = findPasskeyOption()
+        if (option) {
           setTimeout(function () {
-            clickSubmit()
-            console.log('EOIR Auto-Login: OTP gonderildi.')
-          }, humanDelay(1000, 2500))
-        }, humanDelay(1500, 3000))
-      })
-    }).catch(function () {
-      console.log('EOIR Auto-Login: OTP alani bulunamadi (timeout)')
-    })
+            option.click()
+            console.log('EOIR Auto-Login: Passkey secildi - 1Password penceresinden onayla.')
+          }, humanDelay(800, 1500))
+          return
+        }
+
+        var switchLink = !switched && findSwitchLink()
+        if (switchLink) {
+          switched = true
+          switchLink.click()
+          console.log('EOIR Auto-Login: Okta Verify ekrani atlandi, yontem listesi aciliyor')
+        }
+      }
+
+      if (Date.now() < deadline) {
+        setTimeout(tick, 500)
+      } else {
+        console.log('EOIR Auto-Login: Passkey secenegi bulunamadi (timeout)')
+      }
+    }
+
+    tick()
   }
 
   // ============================================================
@@ -259,7 +244,7 @@
               fillInput(passInput, password)
               setTimeout(function () {
                 clickSubmit()
-                handleOtp()
+                handlePasskey()
               }, humanDelay(1000, 2500))
             }, humanDelay(1500, 3000))
           }).catch(function () {
@@ -268,8 +253,8 @@
         }, humanDelay(1000, 2500))
       }, humanDelay(1500, 3000))
     }).catch(function () {
-      console.log('EOIR Auto-Login: Email alani yok, OTP sayfasi mi kontrol ediliyor...')
-      handleOtp()
+      console.log('EOIR Auto-Login: Email alani yok, MFA sayfasi mi kontrol ediliyor...')
+      handlePasskey()
     })
   })
 })()
